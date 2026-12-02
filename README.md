@@ -21,9 +21,11 @@ Run it again after every Claude update.
 
 ## How it works
 
-Patches `resources\app.asar` to disable the custom title bar and inject a CSS
-fix for the toolbar. It also updates the asar hash in `claude.exe` so Electron's
-integrity check passes. The originals are kept as `*.bak`.
+Patches `resources\app.asar` to disable the custom title bar and inject CSS
+that drops the 140px the UI reserves for Claude's own caption buttons (in the
+Code tab toolbar and in the chat header, e.g. the incognito close button). It
+also updates the asar hash in `claude.exe` so Electron's integrity check
+passes. The originals are kept as `*.bak`.
 
 ## Caveats
 

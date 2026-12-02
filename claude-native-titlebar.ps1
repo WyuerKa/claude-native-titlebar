@@ -11,7 +11,12 @@ $ErrorActionPreference = 'Stop'
 # Patches
 # ---------------------------------------------------------------------------
 
-$Css = '.dframe-chrome-bar{padding-right:var(--df-chrome-bar-end-gutter,12px)!important}'
+# The UI (loaded from claude.ai) reserves room for the title bar overlay's caption buttons with
+# env(titlebar-area-*). Without the overlay those are undefined and the 140px fallback applies:
+# - the Code tab toolbar pads its right side;
+# - the chat header puts a spacer after its buttons (e.g. the incognito close button).
+$Css = '.dframe-chrome-bar{padding-right:var(--df-chrome-bar-end-gutter,12px)!important}' +
+       '.shrink-0[style*="titlebar-area"]{width:0!important}'
 $CssInjector = 'try{require("electron").app.on("web-contents-created",(e,w)=>w.on("dom-ready",()=>' +
                "w.insertCSS('$Css').catch(()=>{})))}catch{}/*claude-native-titlebar*/"
 
@@ -217,11 +222,9 @@ if (-not $DryRun -and (Get-Process claude -ErrorAction SilentlyContinue | Where-
   throw 'Claude is running. Quit it (including the tray icon) and try again.'
 }
 
-$candidates = @($exePath) + @(Get-ChildItem $resourcesDir -Filter *.asar -File | ForEach-Object FullName)
-
 if ($Rollback) {
   $restored = 0
-  foreach ($f in $candidates) {
+  foreach ($f in @($exePath) + @(Get-ChildItem $resourcesDir -Filter *.asar -File | ForEach-Object FullName)) {
     if (Test-Path "$f.bak") {
       Copy-Item "$f.bak" $f -Force
       Remove-Item "$f.bak" -Force
@@ -255,15 +258,10 @@ foreach ($asarName in @($Patches | ForEach-Object { $_.asar } | Select-Object -U
 }
 $outputs += @{ Path = $exePath; Bytes = $exeBytes }
 
-# Files patched by an earlier version of this script but not anymore go back to the original.
-$outputPaths = @($outputs | ForEach-Object { $_.Path })
-$stale = @($candidates | Where-Object { (Test-Path "$_.bak") -and $outputPaths -notcontains $_ })
-
 if ($DryRun) {
   $dir = Join-Path $env:TEMP 'claude-native-titlebar'
   New-Item -ItemType Directory -Force $dir | Out-Null
   foreach ($o in $outputs) { [IO.File]::WriteAllBytes((Join-Path $dir (Split-Path $o.Path -Leaf)), $o.Bytes) }
-  foreach ($f in $stale) { Write-Host "  would restore $(Split-Path $f -Leaf)" }
   Write-Host "Dry run: patched files written to $dir. Installation untouched."
   return
 }
@@ -271,17 +269,14 @@ if ($DryRun) {
 foreach ($o in $outputs) { if (-not (Test-Path "$($o.Path).bak")) { Copy-Item $o.Path "$($o.Path).bak" } }
 
 # Keep the current files until every write succeeds, so a failure leaves things as they were.
-$touched = $outputPaths + $stale
-foreach ($f in $touched) { Copy-Item $f "$f.prev" -Force }
+foreach ($o in $outputs) { Copy-Item $o.Path "$($o.Path).prev" -Force }
 try {
   foreach ($o in $outputs) { [IO.File]::WriteAllBytes($o.Path, $o.Bytes) }
-  foreach ($f in $stale) { Copy-Item "$f.bak" $f -Force; Write-Host "  restored $(Split-Path $f -Leaf)" }
 } catch {
-  foreach ($f in $touched) { Copy-Item "$f.prev" $f -Force }
+  foreach ($o in $outputs) { Copy-Item "$($o.Path).prev" $o.Path -Force }
   throw "Writing failed; files were left unchanged. $_"
 } finally {
-  foreach ($f in $touched) { Remove-Item "$f.prev" -Force -ErrorAction SilentlyContinue }
+  foreach ($o in $outputs) { Remove-Item "$($o.Path).prev" -Force -ErrorAction SilentlyContinue }
 }
-foreach ($f in $stale) { Remove-Item "$f.bak" -Force }
 
 Write-Host 'Done. Start Claude. To undo: .\claude-native-titlebar.ps1 -Rollback'
